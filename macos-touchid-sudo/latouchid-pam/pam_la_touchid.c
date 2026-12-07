@@ -88,8 +88,10 @@ static int collect_chain(char chain[CHAIN_MAX][NAME_MAX_LEN]) {
   return found;
 }
 
-// sudo's argv minus argv[0], flattened. Very long command lines keep their head
-// and tail, since both ends carry the meaning ("rm -rf ... /important").
+// sudo's argv minus argv[0], flattened. Arguments that contain whitespace,
+// quotes or backslashes (and empty ones) are single-quoted, so argument
+// boundaries stay visible: `rm 'a b'` is not `rm a b`. Very long command lines
+// keep their head and tail, since both ends carry the meaning ("rm -rf ... /important").
 // The full string is built on the heap at its exact length, so `used` is always
 // a real offset into it (snprintf's return value is the untruncated length and
 // must not be used to advance into a fixed buffer).
@@ -100,16 +102,22 @@ static void find_command(char *out, size_t outsz) {
   if (argcp == NULL || argvp == NULL || *argvp == NULL || outsz < 8) return;
 
   size_t total = 1;
-  for (int i = 1; i < *argcp && (*argvp)[i] != NULL; i++) total += strlen((*argvp)[i]) + 1;
+  // Worst case per argument: every byte is a ' (4 bytes as '\''), plus 2 quotes and a space.
+  for (int i = 1; i < *argcp && (*argvp)[i] != NULL; i++) total += 4 * strlen((*argvp)[i]) + 3;
   char *raw = malloc(total);
   if (raw == NULL) return;
 
   size_t used = 0;
   for (int i = 1; i < *argcp && (*argvp)[i] != NULL; i++) {
-    size_t len = strlen((*argvp)[i]);
+    const char *a = (*argvp)[i];
+    int quote = a[0] == '\0' || strpbrk(a, " \t\n'\"\\") != NULL;
     if (used) raw[used++] = ' ';
-    memcpy(raw + used, (*argvp)[i], len);
-    used += len;
+    if (quote) raw[used++] = '\'';
+    for (; *a; a++) {
+      if (quote && *a == '\'') { memcpy(raw + used, "'\\''", 4); used += 4; }
+      else raw[used++] = *a;
+    }
+    if (quote) raw[used++] = '\'';
   }
   raw[used] = '\0';
 
@@ -156,10 +164,14 @@ static size_t append_wrapped(char *out, size_t used, size_t outsz,
   return used;
 }
 
-// Interpolated values must not inject line breaks into the prompt layout.
+// Interpolated values must not inject line breaks into the prompt layout, and
+// non-ASCII bytes (which could carry invisible or bidi-reordering characters)
+// are shown as '?', so what is displayed is what runs.
 static void sanitize(char *s) {
   for (; *s; s++) {
-    if (iscntrl((unsigned char)*s)) *s = ' ';
+    unsigned char c = (unsigned char)*s;
+    if (c >= 0x80) *s = '?';
+    else if (iscntrl(c)) *s = ' ';
   }
 }
 
@@ -200,7 +212,7 @@ static void build_reason(pam_handle_t *pamh, const char *user, char *out, size_t
   }
 
   if (used < outsz) {
-    w = snprintf(out + used, outsz - used, "\n - As user: %s\n - Command:", user);
+    w = snprintf(out + used, outsz - used, "\n - Your account: %s (runs as root unless -u)\n - Command:", user);
     if (w > 0) used += (size_t)w;
     if (used >= outsz) used = outsz - 1;
   }
