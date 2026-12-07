@@ -220,6 +220,10 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
   if (pw == NULL || pw->pw_uid == 0) return PAM_AUTHINFO_UNAVAIL;
   if (access(HELPER, X_OK) != 0) return PAM_AUTHINFO_UNAVAIL;
 
+  // Module option "watch" (in sudo_local) also accepts a paired Apple Watch.
+  int watch = 0;
+  for (int i = 0; i < argc; i++) if (argv[i] != NULL && strcmp(argv[i], "watch") == 0) watch = 1;
+
   char reason[REASON_MAX + 1];
   build_reason(pamh, user, reason, sizeof(reason));
 
@@ -234,7 +238,8 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
     if (initgroups(name, gid) != 0) _exit(70);
     if (setgid(gid) != 0) _exit(71);
     if (setuid(uid) != 0) _exit(72);
-    execl(HELPER, "sudo-touchid", reason, (char *)NULL);
+    if (watch) execl(HELPER, "sudo-touchid", "--watch", reason, (char *)NULL);
+    else execl(HELPER, "sudo-touchid", reason, (char *)NULL);
     _exit(73);
   }
   free(name);

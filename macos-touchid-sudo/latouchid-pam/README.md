@@ -47,6 +47,15 @@ Then add to `/etc/pam.d/sudo_local`, ahead of `pam_tid.so`:
     auth       sufficient     /usr/local/lib/pam/pam_la_touchid.so
     auth       sufficient     pam_tid.so
 
+To also accept a paired Apple Watch, add the `watch` option:
+
+    auth       sufficient     /usr/local/lib/pam/pam_la_touchid.so watch
+
+This uses `LAPolicyDeviceOwnerAuthenticationWithBiometricsOrCompanion` (macOS 15+;
+`...OrWatch` on older systems). It also makes the module usable on Macs with no
+Touch ID sensor, such as a Mac Studio or Mac mini, where the plain biometrics
+policy is never available. Without the option, behavior is unchanged.
+
 ## Safety notes
 
 - The module is loaded by setuid-root `sudo`, so both installed files must stay
