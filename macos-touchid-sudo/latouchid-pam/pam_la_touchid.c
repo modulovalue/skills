@@ -24,7 +24,6 @@
 #define HELPER "/usr/local/libexec/sudo-touchid"
 #define TIMEOUT_TENTHS 350
 #define REASON_MAX 700
-#define CMD_RAW 512
 #define CMD_MAX 200
 #define WRAP_COLS 44
 #define NAME_MAX_LEN 64
@@ -91,28 +90,37 @@ static int collect_chain(char chain[CHAIN_MAX][NAME_MAX_LEN]) {
 
 // sudo's argv minus argv[0], flattened. Very long command lines keep their head
 // and tail, since both ends carry the meaning ("rm -rf ... /important").
+// The full string is built on the heap at its exact length, so `used` is always
+// a real offset into it (snprintf's return value is the untruncated length and
+// must not be used to advance into a fixed buffer).
 static void find_command(char *out, size_t outsz) {
   int *argcp = _NSGetArgc();
   char ***argvp = _NSGetArgv();
-  char raw[CMD_RAW] = "";
   out[0] = '\0';
-  if (argcp == NULL || argvp == NULL || *argvp == NULL) return;
+  if (argcp == NULL || argvp == NULL || *argvp == NULL || outsz < 8) return;
+
+  size_t total = 1;
+  for (int i = 1; i < *argcp && (*argvp)[i] != NULL; i++) total += strlen((*argvp)[i]) + 1;
+  char *raw = malloc(total);
+  if (raw == NULL) return;
 
   size_t used = 0;
-  for (int i = 1; i < *argcp; i++) {
-    const char *a = (*argvp)[i];
-    if (a == NULL) break;
-    int n = snprintf(raw + used, sizeof(raw) - used, "%s%s", used ? " " : "", a);
-    if (n < 0) break;
-    used += (size_t)n;
-    if (used >= sizeof(raw) - 1) break;
+  for (int i = 1; i < *argcp && (*argvp)[i] != NULL; i++) {
+    size_t len = strlen((*argvp)[i]);
+    if (used) raw[used++] = ' ';
+    memcpy(raw + used, (*argvp)[i], len);
+    used += len;
   }
+  raw[used] = '\0';
 
-  if (used < outsz) { snprintf(out, outsz, "%s", raw); return; }
-
-  size_t head = (outsz - 6) * 2 / 3;
-  size_t tail = (outsz - 6) - head;
-  snprintf(out, outsz, "%.*s ... %s", (int)head, raw, raw + used - tail);
+  if (used < outsz) {
+    memcpy(out, raw, used + 1);
+  } else {
+    size_t head = (outsz - 6) * 2 / 3;
+    size_t tail = (outsz - 6) - head;
+    snprintf(out, outsz, "%.*s ... %s", (int)head, raw, raw + used - tail);
+  }
+  free(raw);
 }
 
 // The sheet has no width or font controls, so lines are wrapped here rather than
@@ -122,6 +130,7 @@ static size_t append_wrapped(char *out, size_t used, size_t outsz,
   int col = 0;
   int w = snprintf(out + used, outsz - used, "\n%s", indent);
   if (w > 0) used += (size_t)w;
+  if (used >= outsz) used = outsz - 1;  // snprintf returns the untruncated length
 
   while (*text != '\0' && used < outsz - 1) {
     const char *end = strchr(text, ' ');
@@ -130,6 +139,7 @@ static size_t append_wrapped(char *out, size_t used, size_t outsz,
     if (col > 0 && col + 1 + (int)len > cols) {
       w = snprintf(out + used, outsz - used, "\n%s", indent);
       if (w > 0) used += (size_t)w;
+      if (used >= outsz) used = outsz - 1;
       col = 0;
     }
     if ((int)len > cols) len = (size_t)cols;
@@ -137,6 +147,7 @@ static size_t append_wrapped(char *out, size_t used, size_t outsz,
     w = snprintf(out + used, outsz - used, "%s%.*s", col > 0 ? " " : "", (int)len, text);
     if (w <= 0) break;
     used += (size_t)w;
+    if (used >= outsz) { used = outsz - 1; break; }
     col += (col > 0 ? 1 : 0) + (int)len;
 
     text += len;
@@ -168,13 +179,16 @@ static void build_reason(pam_handle_t *pamh, const char *user, char *out, size_t
   size_t used = 0;
   int w = snprintf(out, outsz, "\n - Requested by: %s", n > 0 ? chain[0] : "unknown");
   used = (w > 0) ? (size_t)w : 0;
+  if (used >= outsz) used = outsz - 1;
 
   if (n > 1 && used < outsz) {
     w = snprintf(out + used, outsz - used, "\n - Running inside: %s", chain[1]);
     if (w > 0) used += (size_t)w;
+    if (used >= outsz) used = outsz - 1;
     if (n > 2 && used < outsz) {
       w = snprintf(out + used, outsz - used, " (%s)", chain[2]);
       if (w > 0) used += (size_t)w;
+      if (used >= outsz) used = outsz - 1;
     }
   }
 
@@ -182,11 +196,13 @@ static void build_reason(pam_handle_t *pamh, const char *user, char *out, size_t
     const char *t = (tty != NULL && ((const char *)tty)[0] != '\0') ? (const char *)tty : "no terminal";
     w = snprintf(out + used, outsz - used, "\n - Terminal: %s", t);
     if (w > 0) used += (size_t)w;
+    if (used >= outsz) used = outsz - 1;
   }
 
   if (used < outsz) {
     w = snprintf(out + used, outsz - used, "\n - As user: %s\n - Command:", user);
     if (w > 0) used += (size_t)w;
+    if (used >= outsz) used = outsz - 1;
   }
 
   if (used < outsz) {
