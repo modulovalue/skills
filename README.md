@@ -25,3 +25,7 @@ Code, or just read it.
   agent runs `sudo` for you and you want to see what you are approving.
 
   ![The Touch ID prompt, naming the requester and the command](macos-touchid-sudo/prompt.png)
+
+  A `watch` option also accepts a paired Apple Watch, which makes the module work
+  on Macs with no Touch ID sensor, such as a Mac Studio or Mac mini. Thanks to
+  [Chris Messina](https://github.com/chrismessina) for contributing it.
